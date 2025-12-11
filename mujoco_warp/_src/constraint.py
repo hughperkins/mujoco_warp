@@ -1569,7 +1569,7 @@ def _num_equality(
 
 
 @event_scope
-def make_constraint(m: types.Model, d: types.Data):
+def make_constraint(m: types.Model, d: types.Data) -> dict[str, int]:
   """Creates constraint jacobians and other supporting data."""
   wp.launch(
     _zero_constraint_counts,
@@ -2041,3 +2041,6 @@ def make_constraint(m: types.Model, d: types.Data):
             d.efc.frictionloss,
           ],
         )
+  return {
+    "total_constraints": d.nefc.numpy().sum(),
+  }

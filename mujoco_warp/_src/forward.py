@@ -13,7 +13,7 @@
 # limitations under the License.
 # ==============================================================================
 
-from typing import Optional
+from typing import Optional, Any
 
 import warp as wp
 
@@ -522,7 +522,8 @@ def fwd_position(m: Model, d: Data, factorize: bool = True):
     T.direct("bphase_coll", bphase_coll)
     T.direct("nphase_cont", nphase_cont)
   b = T.b()
-  constraint.make_constraint(m, d)
+  constraint_times = constraint.make_constraint(m, d)
+  T.direct_dict(constraint_times)
   T.e("make_constraint", b)
   smooth.transmission(m, d)
 
@@ -970,6 +971,10 @@ class MyTimer:
   def direct(self, stage: str, val) -> None:
     self.times_l_by_stage[stage].append(val)
 
+  def direct_dict(self, val_by_stage: dict[str, Any]) -> None:
+    for stage, val in val_by_stage.items():
+      self.times_l_by_stage[stage].append(val)
+
   def e(self, stage: str, b: float) -> None:
     # assert self.start is not None
     wp.synchronize()
@@ -1035,7 +1040,7 @@ def step(m: Model, d: Data):
   else:
     raise NotImplementedError(f"integrator {m.opt.integrator} not implemented.")
 
-  T.direct("time", d.time[0])
+  T.direct("time", d.time.numpy()[0])
   # times_l_by_stage["time"].append(d.time[0])
   T.maybe_dump()
   # if time.time() - last_print >= 0.5:

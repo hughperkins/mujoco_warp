@@ -719,16 +719,16 @@ def collision(m: Model, d: Data) -> tuple[int, int]:
   wp.launch(_zero_nacon_ncollision, dim=1, outputs=[d.nacon, d.ncollision])
 
   if d.naconmax == 0 or m.opt.disableflags & (DisableBit.CONSTRAINT | DisableBit.CONTACT):
-    print("no collision detection")
+    # print("no collision detection")
     return 0, 0
 
   if m.opt.broadphase == BroadphaseType.NXN:
-    print("nxn")
+    # print("nxn")
     nxn_broadphase(m, d)
   else:
     print("sap")
     sap_broadphase(m, d)
 
   _narrowphase(m, d)
-  print("d.ncollision (broadphase)", d.ncollision.numpy()[0], "d.nacon (narrowphase)", d.nacon.numpy()[0])
+  # print("d.ncollision (broadphase)", d.ncollision.numpy()[0], "d.nacon (narrowphase)", d.nacon.numpy()[0])
   return d.ncollision.numpy()[0], d.nacon.numpy()[0]
