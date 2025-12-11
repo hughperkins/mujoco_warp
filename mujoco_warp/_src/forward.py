@@ -516,8 +516,14 @@ def fwd_position(m: Model, d: Data, factorize: bool = True):
   if factorize:
     smooth.factor_m(m, d)
   if m.opt.run_collision_detection:
-    collision_driver.collision(m, d)
+    b = T.b()
+    bphase_coll, nphase_cont = collision_driver.collision(m, d)
+    T.e("collision", b)
+    T.direct("bphase_coll", bphase_coll)
+    T.direct("nphase_cont", nphase_cont)
+  b = T.b()
   constraint.make_constraint(m, d)
+  T.e("make_constraint", b)
   smooth.transmission(m, d)
 
 
@@ -906,9 +912,12 @@ def fwd_acceleration(m: Model, d: Data, factorize: bool = False):
 @event_scope
 def forward(m: Model, d: Data):
   """Forward dynamics."""
+  # print('forward()')
   energy = m.opt.enableflags & EnableBit.ENERGY
 
+  b = T.b()
   fwd_position(m, d, factorize=False)
+  T.e("fwd_position", b)
   d.sensordata.zero_()
   sensor.sensor_pos(m, d)
   if energy:
@@ -924,29 +933,127 @@ def forward(m: Model, d: Data):
     if m.sensor_e_kinetic == 0:  # not computed by sensor
       sensor.energy_vel(m, d)
 
+  b = T.b()
   fwd_actuation(m, d)
-  fwd_acceleration(m, d, factorize=True)
+  T.e("fwd_actuation", b)
 
+  b = T.b()
+  fwd_acceleration(m, d, factorize=True)
+  T.e("fwd_acceleration", b)
+
+  b = T.b()
   solver.solve(m, d)
+  T.e("solver.solve", b)
+
+  b = T.b()
   sensor.sensor_acc(m, d)
+  T.e("sensor.sensor_acc", b)
+
+
+import time
+import collections
+import csv
+
+
+class MyTimer:
+  def __init__(self):
+    self.out_filepath = "/tmp/mjwout.csv"
+    self.last_print = time.time()
+    self.times_l_by_stage = collections.defaultdict(list)
+    self.start = None
+
+  def b(self) -> float:
+    wp.synchronize()
+    # assert self.start is None
+    return time.time()
+  
+  def direct(self, stage: str, val) -> None:
+    self.times_l_by_stage[stage].append(val)
+
+  def e(self, stage: str, b: float) -> None:
+    # assert self.start is not None
+    wp.synchronize()
+    end = time.time()
+    self.times_l_by_stage[stage].append(end - b)
+
+  def maybe_dump(self) -> None:
+    # times_l_by_stage["time"].append(d.time[0])
+    if time.time() - self.last_print >= 0.5:
+      # print('d.time', d.time)
+      _out_dicts = collections.defaultdict(dict)
+      for stage, times_l in self.times_l_by_stage.items():
+        for _i, _t in enumerate(times_l):
+          _out_dicts[_i][stage] = _t
+      _out_dicts2 = []
+      for _t in range(len(_out_dicts)):
+        _out_dicts2.append(_out_dicts[_t])
+      with open(self.out_filepath, "w") as f:
+        dict_writer = csv.DictWriter(f, fieldnames=self.times_l_by_stage.keys())
+        dict_writer.writeheader()
+        for _out_dict in _out_dicts2:
+          dict_writer.writerow(_out_dict)
+        print("wrote", len(_out_dicts2), "rows to", self.out_filepath)
+      self.last_print = time.time()
+
+T = MyTimer()
 
 
 @event_scope
 def step(m: Model, d: Data):
   """Advance simulation."""
+  # global last_print
   # TODO(team): mj_checkPos
   # TODO(team): mj_checkVel
+  # print("forward.py step()")
+  b = T.b()
+  # wp.synchronize()
+  # start = time.time()
+  # FORWARD
   forward(m, d)
-  # TODO(team): mj_checkAcc
+  T.e("forward", b)
+  # wp.synchronize()
+  # end = time.time()
+  # times_l_by_stage["forward"].append(end - start)
 
   if m.opt.integrator == IntegratorType.EULER:
+    print("euler integration")
     euler(m, d)
   elif m.opt.integrator == IntegratorType.RK4:
+    print("rk4 integration")
     rungekutta4(m, d)
   elif m.opt.integrator == IntegratorType.IMPLICITFAST:
+    # print("implicitfast integration")
+    # wp.synchronize()
+    # start = time.time()
+    # IMPLICIT
+    b = T.b()
     implicit(m, d)
+    T.e("implicitfast", b)
+    # wp.synchronize()
+    # end = time.time()
+    # times_l_by_stage["implicitfast integration"].append(end - start)
   else:
     raise NotImplementedError(f"integrator {m.opt.integrator} not implemented.")
+
+  T.direct("time", d.time[0])
+  # times_l_by_stage["time"].append(d.time[0])
+  T.maybe_dump()
+  # if time.time() - last_print >= 0.5:
+  #   print('d.time', d.time)
+  #   _out_dicts = collections.defaultdict(dict)
+  #   for stage, times_l in times_l_by_stage.items():
+  #     for _i, _t in enumerate(times_l):
+  #       _out_dicts[_i][stage] = _t
+  #   _out_dicts2 = []
+  #   for _t in range(len(_out_dicts)):
+  #     _out_dicts2.append(_out_dicts[_t])
+  #   with open(out_filepath, "w") as f:
+  #     dict_writer = csv.DictWriter(f, fieldnames=times_l_by_stage.keys())
+  #     dict_writer.writeheader()
+  #     for _out_dict in _out_dicts2:
+  #       dict_writer.writerow(_out_dict)
+  #     print("wrote", len(_out_dicts2), "rows to", out_filepath)
+  #   last_print = time.time()
 
 
 @event_scope
