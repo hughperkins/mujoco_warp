@@ -1859,7 +1859,7 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
         # print("naive path")
         wp.launch(
           update_gradient_JTDAJ_dense_single_thread(m.nv, nv_padded, d.njmax),
-          dim=(d.nworld, nv_padded, nv_padded),
+          dim=d.nworld,
           inputs=[
             d.nefc,
             d.qM,
