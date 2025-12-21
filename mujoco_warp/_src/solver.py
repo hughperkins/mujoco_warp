@@ -1791,11 +1791,12 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
         outputs=[d.efc.h],
       )
     else:
+      nv_padded = d.efc.J.shape[2]
       # Use naive nested loop for first initialization iteration, tiled for others
       if use_naive:
         wp.launch(
           update_gradient_JTDAJ_dense_naive(m.nv, d.njmax),
-          dim=(d.nworld, m.nv, m.nv),
+          dim=(d.nworld, nv_padded, nv_padded),
           inputs=[
             d.nefc,
             d.qM,
@@ -1807,7 +1808,6 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
           outputs=[d.efc.h],
         )
       else:
-        nv_padded = d.efc.J.shape[2]
         wp.launch_tiled(
           update_gradient_JTDAJ_dense_tiled(nv_padded, types.TILE_SIZE_JTDAJ_DENSE, d.njmax),
           dim=d.nworld,
