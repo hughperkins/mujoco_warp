@@ -1496,6 +1496,58 @@ def update_gradient_JTDAJ_dense_naive(nv: int, nv_padded: int, njmax: int):
 
 
 @cache_kernel
+def update_gradient_JTDAJ_dense_single_thread(nv: int, nv_padded: int, njmax: int):
+  @wp.kernel
+  def kernel(
+    # Data in:
+    nefc_in: wp.array(dtype=int),
+    qM_in: wp.array3d(dtype=float),
+    efc_J_in: wp.array3d(dtype=float),
+    efc_D_in: wp.array2d(dtype=float),
+    efc_state_in: wp.array2d(dtype=int),
+    efc_done_in: wp.array(dtype=bool),
+    # Data out:
+    efc_h_out: wp.array3d(dtype=float),
+  ):
+    worldid = wp.tid()
+
+    if efc_done_in[worldid]:
+      return
+
+    nefc = nefc_in[worldid]
+
+    # True naive implementation: single thread with two nested loops for i and j
+    # This thread computes the entire output matrix for this world
+    for i in range(nv_padded):
+      for j in range(nv_padded):
+        # Initialize with qM value
+        sum_val = qM_in[worldid, i, j]
+        
+        # Only accumulate for actual DOFs (not padding)
+        if i < nv and j < nv:
+          # Inner loop over constraints: compute J^T @ D @ J
+          for k in range(nefc):
+            D_val = efc_D_in[worldid, k]
+            state_val = efc_state_in[worldid, k]
+            
+            # Apply state check - only use D if constraint is in QUADRATIC state
+            if state_val == types.ConstraintState.QUADRATIC.value:
+              D_active = D_val
+            else:
+              D_active = 0.0
+
+            J_ki = efc_J_in[worldid, k, i]
+            J_kj = efc_J_in[worldid, k, j]
+            
+            # Accumulate J^T @ D @ J
+            sum_val += J_ki * D_active * J_kj
+
+        efc_h_out[worldid, i, j] = sum_val
+
+  return kernel
+
+
+@cache_kernel
 def update_gradient_JTDAJ_dense_tiled(nv_padded: int, tile_size: int, njmax: int):
   if njmax < tile_size:
     tile_size = njmax
@@ -1806,7 +1858,7 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
       if use_naive and True:
         # print("naive path")
         wp.launch(
-          update_gradient_JTDAJ_dense_naive(m.nv, nv_padded, d.njmax),
+          update_gradient_JTDAJ_dense_single_thread(m.nv, nv_padded, d.njmax),
           dim=(d.nworld, nv_padded, nv_padded),
           inputs=[
             d.nefc,
