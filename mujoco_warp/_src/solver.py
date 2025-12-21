@@ -1471,8 +1471,8 @@ def update_gradient_JTDAJ_dense_naive(nv: int, njmax: int):
 
     nefc = nefc_in[worldid]
 
-    # Initialize with qM value
-    sum_val = qM_in[worldid, 0, i * nv + j]
+    # Initialize with qM value (qM is stored as 3D array: [nworld, nv_padded, nv_padded])
+    sum_val = qM_in[worldid, i, j]
 
     # Naive nested loop: compute J^T @ D @ J
     for k in range(nefc):
@@ -1767,7 +1767,7 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
     smooth.solve_m(m, d, d.efc.Mgrad, d.efc.grad)
   elif m.opt.solver == types.SolverType.NEWTON:
     # h = qM + (efc_J.T * efc_D * active) @ efc_J
-    if m.opt.is_sparse:
+    if m.opt.is_sparse and False:
       num_blocks_ceil = ceil(m.nv / types.TILE_SIZE_JTDAJ_SPARSE)
       lower_triangle_dim = int(num_blocks_ceil * (num_blocks_ceil + 1) / 2)
       wp.launch_tiled(
