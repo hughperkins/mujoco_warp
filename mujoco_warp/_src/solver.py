@@ -1509,6 +1509,56 @@ def update_gradient_JTDAJ_dense_tiled(nv_padded: int, tile_size: int, njmax: int
   return kernel
 
 
+@wp.kernel
+def update_gradient_JTDAJ_dense_naive(
+  # Model:
+  nv: int,
+  # Data in:
+  nefc_in: wp.array(dtype=int),
+  qM_in: wp.array3d(dtype=float),
+  efc_J_in: wp.array3d(dtype=float),
+  efc_D_in: wp.array2d(dtype=float),
+  efc_state_in: wp.array2d(dtype=int),
+  efc_done_in: wp.array(dtype=bool),
+  njmax_in: int,
+  # Out:
+  h_out: wp.array3d(dtype=float),
+):
+  """Naive nested for loop version of JTDAJ for first initialization iteration."""
+  worldid = wp.tid()
+
+  if efc_done_in[worldid]:
+    return
+
+  nefc = nefc_in[worldid]
+  nv_padded = efc_J_in.shape[2]
+
+  # Copy qM to h_out first
+  for i in range(nv_padded):
+    for j in range(nv_padded):
+      h_out[worldid, i, j] = qM_in[worldid, 0, i * nv_padded + j]
+
+  # Naive nested for loop: H += J^T * D * J
+  for k in range(min(njmax_in, nefc)):
+    efc_D = efc_D_in[worldid, k]
+    state = efc_state_in[worldid, k]
+    
+    # Apply state check
+    D_active = float(0.0)
+    if state == types.ConstraintState.QUADRATIC.value:
+      D_active = efc_D
+    
+    if D_active == 0.0:
+      continue
+    
+    # Compute h += J[k,:]^T * D_active * J[k,:]
+    for i in range(nv):
+      J_ki = efc_J_in[worldid, k, i]
+      for j in range(nv):
+        J_kj = efc_J_in[worldid, k, j]
+        h_out[worldid, i, j] += J_ki * D_active * J_kj
+
+
 # TODO(thowell): combine with JTDAJ ?
 @wp.kernel
 def update_gradient_JTCJ(
@@ -1718,7 +1768,7 @@ def padding_h(nv: int, efc_done_in: wp.array(dtype=bool), h_out: wp.array3d(dtyp
   h_out[worldid, dofid, dofid] = 1.0
 
 
-def _update_gradient(m: types.Model, d: types.Data, h: wp.array3d(dtype=float), hfactor: wp.array3d(dtype=float)):
+def _update_gradient(m: types.Model, d: types.Data, h: wp.array3d(dtype=float), hfactor: wp.array3d(dtype=float), is_first_iter: bool = False):
   # grad = Ma - qfrc_smooth - qfrc_constraint
   wp.launch(update_gradient_zero_grad_dot, dim=(d.nworld), inputs=[d.efc.done], outputs=[d.efc.grad_dot])
 
@@ -1758,20 +1808,38 @@ def _update_gradient(m: types.Model, d: types.Data, h: wp.array3d(dtype=float), 
       )
     else:
       nv_padded = d.efc.J.shape[2]
-      wp.launch_tiled(
-        update_gradient_JTDAJ_dense_tiled(nv_padded, types.TILE_SIZE_JTDAJ_DENSE, d.njmax),
-        dim=d.nworld,
-        inputs=[
-          d.nefc,
-          d.qM,
-          d.efc.J,
-          d.efc.D,
-          d.efc.state,
-          d.efc.done,
-        ],
-        outputs=[h],
-        block_dim=m.block_dim.update_gradient_JTDAJ_dense,
-      )
+      # Use naive nested for loop for first initialization iteration
+      if is_first_iter:
+        wp.launch(
+          update_gradient_JTDAJ_dense_naive,
+          dim=d.nworld,
+          inputs=[
+            m.nv,
+            d.nefc,
+            d.qM,
+            d.efc.J,
+            d.efc.D,
+            d.efc.state,
+            d.efc.done,
+            d.njmax,
+          ],
+          outputs=[h],
+        )
+      else:
+        wp.launch_tiled(
+          update_gradient_JTDAJ_dense_tiled(nv_padded, types.TILE_SIZE_JTDAJ_DENSE, d.njmax),
+          dim=d.nworld,
+          inputs=[
+            d.nefc,
+            d.qM,
+            d.efc.J,
+            d.efc.D,
+            d.efc.state,
+            d.efc.done,
+          ],
+          outputs=[h],
+          block_dim=m.block_dim.update_gradient_JTDAJ_dense,
+        )
 
     if m.opt.cone == types.ConeType.ELLIPTIC:
       # Optimization: launching update_gradient_JTCJ with limited number of blocks on a GPU.
@@ -1994,7 +2062,7 @@ def _solver_iteration(
     )
 
   _update_constraint(m, d)
-  _update_gradient(m, d, h, hfactor)
+  _update_gradient(m, d, h, hfactor, is_first_iter=False)
 
   # polak-ribiere
   if m.opt.solver == types.SolverType.CG:
@@ -2032,7 +2100,7 @@ def _solver_iteration(
 
 
 def create_context(
-  m: types.Model, d: types.Data, h: wp.array3d(dtype=float), hfactor: wp.array3d(dtype=float), grad: bool = True
+  m: types.Model, d: types.Data, h: wp.array3d(dtype=float), hfactor: wp.array3d(dtype=float), grad: bool = True, is_first_iter: bool = False
 ):
   # initialize some efc arrays
   wp.launch(
@@ -2055,7 +2123,7 @@ def create_context(
   _update_constraint(m, d)
 
   if grad:
-    _update_gradient(m, d, h, hfactor)
+    _update_gradient(m, d, h, hfactor, is_first_iter=is_first_iter)
 
 
 @event_scope
@@ -2085,8 +2153,8 @@ def _solve(m: types.Model, d: types.Data):
     h = wp.empty((d.nworld, 0, 0), dtype=float)
     hfactor = wp.empty((d.nworld, 0, 0), dtype=float)
 
-  # create context
-  create_context(m, d, h, hfactor, grad=True)
+  # create context - this is the first initialization iteration
+  create_context(m, d, h, hfactor, grad=True, is_first_iter=True)
 
   # search = -Mgrad
   wp.launch(
