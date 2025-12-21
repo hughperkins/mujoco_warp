@@ -51,10 +51,9 @@ def _create_array(data: Any, spec: wp.array, sizes: dict[str, int]) -> Union[wp.
 
 def is_sparse(mjm: mujoco.MjModel) -> bool:
   if mjm.opt.jacobian == mujoco.mjtJacobian.mjJAC_AUTO:
-    if mjm.nv > 32:
-      return True
-    else:
-      return False
+    # Default to dense for now (was: sparse if nv > 32)
+    # This ensures consistent memory layout for benchmarking
+    return False
   else:
     return bool(mujoco.mj_isSparse(mjm))
 

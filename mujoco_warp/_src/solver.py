@@ -1773,7 +1773,9 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
     d.efc.h.zero_()
     
     # h = qM + (efc_J.T * efc_D * active) @ efc_J
-    if m.opt.is_sparse and False:
+    # NOTE: is_sparse determines memory layout - cannot conditionally switch paths!
+    # Sparse: qM is (nworld, 1, nM), Dense: qM is (nworld, nv_pad, nv_pad)
+    if m.opt.is_sparse:
       num_blocks_ceil = ceil(m.nv / types.TILE_SIZE_JTDAJ_SPARSE)
       lower_triangle_dim = int(num_blocks_ceil * (num_blocks_ceil + 1) / 2)
       wp.launch_tiled(
