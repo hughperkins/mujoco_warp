@@ -906,6 +906,7 @@ def fwd_acceleration(m: Model, d: Data, factorize: bool = False):
 @event_scope
 def forward(m: Model, d: Data):
   """Forward dynamics."""
+  # print("forward")
   energy = m.opt.enableflags & EnableBit.ENERGY
 
   fwd_position(m, d, factorize=False)
@@ -934,6 +935,7 @@ def forward(m: Model, d: Data):
 @event_scope
 def step(m: Model, d: Data):
   """Advance simulation."""
+  # print("step")
   # TODO(team): mj_checkPos
   # TODO(team): mj_checkVel
   forward(m, d)
@@ -952,6 +954,7 @@ def step(m: Model, d: Data):
 @event_scope
 def step1(m: Model, d: Data):
   """Advance simulation in two phases: before input is set by user."""
+  # print("step1")
   energy = m.opt.enableflags & EnableBit.ENERGY
   # TODO(team): mj_checkPos
   # TODO(team): mj_checkVel
@@ -975,6 +978,7 @@ def step1(m: Model, d: Data):
 @event_scope
 def step2(m: Model, d: Data):
   """Advance simulation in two phases: after input is set by user."""
+  # print("step2")
   fwd_actuation(m, d)
   fwd_acceleration(m, d)
   solver.solve(m, d)

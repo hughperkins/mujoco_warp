@@ -54,6 +54,7 @@ def is_sparse(mjm: mujoco.MjModel) -> bool:
     # Default to dense for now (was: sparse if nv > 32)
     # This ensures consistent memory layout for benchmarking
     return False
+    # return True
   else:
     return bool(mujoco.mj_isSparse(mjm))
 

@@ -1753,6 +1753,7 @@ def update_gradient_cholesky_blocked(tile_size: int):
 
 def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
   # grad = Ma - qfrc_smooth - qfrc_constraint
+  # print(f"_update_gradient called: use_naive={use_naive}, solver={m.opt.solver}, is_sparse={m.opt.is_sparse}")
   wp.launch(update_gradient_zero_grad_dot, dim=(d.nworld), inputs=[d.efc.done], outputs=[d.efc.grad_dot])
 
   wp.launch(
@@ -1776,6 +1777,7 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
     # NOTE: is_sparse determines memory layout - cannot conditionally switch paths!
     # Sparse: qM is (nworld, 1, nM), Dense: qM is (nworld, nv_pad, nv_pad)
     if m.opt.is_sparse:
+      # print("sparse path")
       num_blocks_ceil = ceil(m.nv / types.TILE_SIZE_JTDAJ_SPARSE)
       lower_triangle_dim = int(num_blocks_ceil * (num_blocks_ceil + 1) / 2)
       wp.launch_tiled(
@@ -1801,7 +1803,8 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
     else:
       nv_padded = d.efc.J.shape[2]
       # Use naive nested loop for first initialization iteration, tiled for others
-      if use_naive and False:
+      if use_naive and True:
+        # print("naive path")
         wp.launch(
           update_gradient_JTDAJ_dense_naive(m.nv, nv_padded, d.njmax),
           dim=(d.nworld, nv_padded, nv_padded),
@@ -2124,6 +2127,7 @@ def solve(m: types.Model, d: types.Data):
 
 def _solve(m: types.Model, d: types.Data):
   """Finds forces that satisfy constraints."""
+  # print("_solve")
   if not (m.opt.disableflags & types.DisableBit.WARMSTART):
     wp.copy(d.qacc, d.qacc_warmstart)
   else:
