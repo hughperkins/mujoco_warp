@@ -956,6 +956,26 @@ import collections
 import csv
 
 
+class MockTimer:
+  def __init__(self):
+    ...
+
+  def b(self) -> float:
+    return 0
+  
+  def direct(self, stage: str, val) -> None:
+    ...
+
+  def direct_dict(self, val_by_stage: dict[str, Any]) -> None:
+    ...
+
+  def e(self, stage: str, b: float) -> None:
+    ...
+
+  def maybe_dump(self) -> None:
+    ...
+
+
 class MyTimer:
   def __init__(self):
     self.out_filepath = "/tmp/mjwout.csv"
@@ -1001,6 +1021,7 @@ class MyTimer:
       self.last_print = time.time()
 
 T = MyTimer()
+# T = MockTimer()
 
 
 @event_scope

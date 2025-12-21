@@ -13,6 +13,7 @@
 # limitations under the License.
 # ==============================================================================
 
+import numpy as np
 import warp as wp
 
 from . import math
@@ -2043,4 +2044,7 @@ def make_constraint(m: types.Model, d: types.Data) -> dict[str, int]:
         )
   return {
     "total_constraints": d.nefc.numpy().sum(),
+    "max_constraints": d.nefc.numpy().max(),
+    "min_constraints": d.nefc.numpy().min(),
+    "median_constraints": np.median(d.nefc.numpy()),
   }
