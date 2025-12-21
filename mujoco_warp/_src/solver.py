@@ -1533,17 +1533,20 @@ def update_gradient_JTDAJ_dense_naive(
   nefc = nefc_in[worldid]
   nv_padded = efc_J_in.shape[2]
 
-  # Copy qM to h_out first
+  # Initialize h_out with qM values
+  # qM is stored in a flattened format in qM_in[worldid, 0, :]
   for i in range(nv_padded):
     for j in range(nv_padded):
-      h_out[worldid, i, j] = qM_in[worldid, 0, i * nv_padded + j]
+      flat_idx = i * nv_padded + j
+      h_out[worldid, i, j] = qM_in[worldid, 0, flat_idx]
 
   # Naive nested for loop: H += J^T * D * J
+  # Only compute for constraints that are active (state check)
   for k in range(min(njmax_in, nefc)):
     efc_D = efc_D_in[worldid, k]
     state = efc_state_in[worldid, k]
     
-    # Apply state check
+    # Apply state check - only add contribution if constraint is quadratic
     D_active = float(0.0)
     if state == types.ConstraintState.QUADRATIC.value:
       D_active = efc_D
@@ -1552,9 +1555,10 @@ def update_gradient_JTDAJ_dense_naive(
       continue
     
     # Compute h += J[k,:]^T * D_active * J[k,:]
-    for i in range(nv):
+    # This is an outer product of J[k,:] with itself, scaled by D_active
+    for i in range(nv_padded):
       J_ki = efc_J_in[worldid, k, i]
-      for j in range(nv):
+      for j in range(nv_padded):
         J_kj = efc_J_in[worldid, k, j]
         h_out[worldid, i, j] += J_ki * D_active * J_kj
 
