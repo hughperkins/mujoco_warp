@@ -1448,7 +1448,7 @@ def update_gradient_JTDAJ_sparse_tiled(tile_size: int, njmax: int):
 
 
 @cache_kernel
-def update_gradient_JTDAJ_dense_naive(nv: int, njmax: int):
+def update_gradient_JTDAJ_dense_naive(nv: int, nv_padded: int, njmax: int):
   @wp.kernel
   def kernel(
     # Data in:
@@ -1466,30 +1466,29 @@ def update_gradient_JTDAJ_dense_naive(nv: int, njmax: int):
     if efc_done_in[worldid]:
       return
 
-    if i >= nv or j >= nv:
-      return
-
     nefc = nefc_in[worldid]
 
     # Initialize with qM value (qM is stored as 3D array: [nworld, nv_padded, nv_padded])
     sum_val = qM_in[worldid, i, j]
 
     # Naive nested loop: compute J^T @ D @ J
-    for k in range(nefc):
-      D_val = efc_D_in[worldid, k]
-      state_val = efc_state_in[worldid, k]
-      
-      # Apply state check - only use D if constraint is in QUADRATIC state
-      if state_val == types.ConstraintState.QUADRATIC.value:
-        D_active = D_val
-      else:
-        D_active = 0.0
+    # Only accumulate for actual DOFs (not padding), but write to all entries including padding
+    if i < nv and j < nv:
+      for k in range(nefc):
+        D_val = efc_D_in[worldid, k]
+        state_val = efc_state_in[worldid, k]
+        
+        # Apply state check - only use D if constraint is in QUADRATIC state
+        if state_val == types.ConstraintState.QUADRATIC.value:
+          D_active = D_val
+        else:
+          D_active = 0.0
 
-      J_ki = efc_J_in[worldid, k, i]
-      J_kj = efc_J_in[worldid, k, j]
-      
-      # Accumulate J^T @ D @ J
-      sum_val += J_ki * D_active * J_kj
+        J_ki = efc_J_in[worldid, k, i]
+        J_kj = efc_J_in[worldid, k, j]
+        
+        # Accumulate J^T @ D @ J
+        sum_val += J_ki * D_active * J_kj
 
     efc_h_out[worldid, i, j] = sum_val
 
@@ -1766,6 +1765,13 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
   if m.opt.solver == types.SolverType.CG:
     smooth.solve_m(m, d, d.efc.Mgrad, d.efc.grad)
   elif m.opt.solver == types.SolverType.NEWTON:
+    # Zero efc.h before computing h = qM + J^T @ D @ J
+    # This is required because:
+    # - Sparse path uses tile_store (overwrites) for J^T@D@J, then += for qM, but only writes lower triangle
+    # - Dense path uses tile_store (overwrites) which should overwrite everything, but zeroing is defensive
+    # - On subsequent iterations, old values would remain without zeroing
+    d.efc.h.zero_()
+    
     # h = qM + (efc_J.T * efc_D * active) @ efc_J
     if m.opt.is_sparse and False:
       num_blocks_ceil = ceil(m.nv / types.TILE_SIZE_JTDAJ_SPARSE)
@@ -1793,9 +1799,9 @@ def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
     else:
       nv_padded = d.efc.J.shape[2]
       # Use naive nested loop for first initialization iteration, tiled for others
-      if use_naive:
+      if use_naive and False:
         wp.launch(
-          update_gradient_JTDAJ_dense_naive(m.nv, d.njmax),
+          update_gradient_JTDAJ_dense_naive(m.nv, nv_padded, d.njmax),
           dim=(d.nworld, nv_padded, nv_padded),
           inputs=[
             d.nefc,
