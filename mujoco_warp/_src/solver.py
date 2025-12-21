@@ -1448,6 +1448,55 @@ def update_gradient_JTDAJ_sparse_tiled(tile_size: int, njmax: int):
 
 
 @cache_kernel
+def update_gradient_JTDAJ_dense_naive(nv: int, njmax: int):
+  @wp.kernel
+  def kernel(
+    # Data in:
+    nefc_in: wp.array(dtype=int),
+    qM_in: wp.array3d(dtype=float),
+    efc_J_in: wp.array3d(dtype=float),
+    efc_D_in: wp.array2d(dtype=float),
+    efc_state_in: wp.array2d(dtype=int),
+    efc_done_in: wp.array(dtype=bool),
+    # Data out:
+    efc_h_out: wp.array3d(dtype=float),
+  ):
+    worldid, i, j = wp.tid()
+
+    if efc_done_in[worldid]:
+      return
+
+    if i >= nv or j >= nv:
+      return
+
+    nefc = nefc_in[worldid]
+
+    # Initialize with qM value
+    sum_val = qM_in[worldid, 0, i * nv + j]
+
+    # Naive nested loop: compute J^T @ D @ J
+    for k in range(nefc):
+      D_val = efc_D_in[worldid, k]
+      state_val = efc_state_in[worldid, k]
+      
+      # Apply state check - only use D if constraint is in QUADRATIC state
+      if state_val == types.ConstraintState.QUADRATIC.value:
+        D_active = D_val
+      else:
+        D_active = 0.0
+
+      J_ki = efc_J_in[worldid, k, i]
+      J_kj = efc_J_in[worldid, k, j]
+      
+      # Accumulate J^T @ D @ J
+      sum_val += J_ki * D_active * J_kj
+
+    efc_h_out[worldid, i, j] = sum_val
+
+  return kernel
+
+
+@cache_kernel
 def update_gradient_JTDAJ_dense_tiled(nv_padded: int, tile_size: int, njmax: int):
   if njmax < tile_size:
     tile_size = njmax
@@ -1703,7 +1752,7 @@ def update_gradient_cholesky_blocked(tile_size: int):
   return kernel
 
 
-def _update_gradient(m: types.Model, d: types.Data):
+def _update_gradient(m: types.Model, d: types.Data, use_naive: bool = False):
   # grad = Ma - qfrc_smooth - qfrc_constraint
   wp.launch(update_gradient_zero_grad_dot, dim=(d.nworld), inputs=[d.efc.done], outputs=[d.efc.grad_dot])
 
@@ -1742,21 +1791,37 @@ def _update_gradient(m: types.Model, d: types.Data):
         outputs=[d.efc.h],
       )
     else:
-      nv_padded = d.efc.J.shape[2]
-      wp.launch_tiled(
-        update_gradient_JTDAJ_dense_tiled(nv_padded, types.TILE_SIZE_JTDAJ_DENSE, d.njmax),
-        dim=d.nworld,
-        inputs=[
-          d.nefc,
-          d.qM,
-          d.efc.J,
-          d.efc.D,
-          d.efc.state,
-          d.efc.done,
-        ],
-        outputs=[d.efc.h],
-        block_dim=m.block_dim.update_gradient_JTDAJ_dense,
-      )
+      # Use naive nested loop for first initialization iteration, tiled for others
+      if use_naive:
+        wp.launch(
+          update_gradient_JTDAJ_dense_naive(m.nv, d.njmax),
+          dim=(d.nworld, m.nv, m.nv),
+          inputs=[
+            d.nefc,
+            d.qM,
+            d.efc.J,
+            d.efc.D,
+            d.efc.state,
+            d.efc.done,
+          ],
+          outputs=[d.efc.h],
+        )
+      else:
+        nv_padded = d.efc.J.shape[2]
+        wp.launch_tiled(
+          update_gradient_JTDAJ_dense_tiled(nv_padded, types.TILE_SIZE_JTDAJ_DENSE, d.njmax),
+          dim=d.nworld,
+          inputs=[
+            d.nefc,
+            d.qM,
+            d.efc.J,
+            d.efc.D,
+            d.efc.state,
+            d.efc.done,
+          ],
+          outputs=[d.efc.h],
+          block_dim=m.block_dim.update_gradient_JTDAJ_dense,
+        )
 
     if m.opt.cone == types.ConeType.ELLIPTIC:
       # Optimization: launching update_gradient_JTCJ with limited number of blocks on a GPU.
@@ -2036,7 +2101,8 @@ def create_context(m: types.Model, d: types.Data, grad: bool = True):
   _update_constraint(m, d)
 
   if grad:
-    _update_gradient(m, d)
+    # Use naive nested loop for the first initialization iteration
+    _update_gradient(m, d, use_naive=True)
 
 
 @event_scope
