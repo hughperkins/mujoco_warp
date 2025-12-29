@@ -88,3 +88,42 @@ from ._src.types import SolverType as SolverType
 from ._src.types import State as State
 from ._src.types import Statistic as Statistic
 from ._src.types import TrnType as TrnType
+
+import warp as wp
+
+from collections import defaultdict
+import time
+
+# from mujoco_warp._src import warp_util
+# warp_util.event_scope = lambda fn, name="": fn  
+
+time_by_kernel_name = defaultdict(float)
+last_print = time.time()
+
+def my_launch(kernel, *args, **kwargs):
+    # res = wp_actual_launch(kernel, *args, **kwargs)
+    # return res
+
+    global last_print, time_by_kernel_name
+    kernel_name = kernel.__qualname__
+    if kernel_name == 'kernel':
+        raise ValueError()
+    # print("my launch", kernel_name)
+    wp.synchronize()
+    start = time.time()
+    res = wp_actual_launch(kernel, *args, **kwargs)
+    wp.synchronize()
+    end = time.time()
+    elapsed = end - start
+    time_by_kernel_name[kernel_name] += elapsed
+    if time.time() - last_print >= 1.0:
+        times = [(kernel_name, _t) for kernel_name, _t in time_by_kernel_name.items()]
+        total_time = sum([_ti[1] for _ti in times])
+        times.sort(key=lambda k: k[1])
+        for kernel_name, _t in times:
+            print(kernel_name, _t * 100 / total_time, '%')
+        last_print = time.time()
+    return res
+
+wp_actual_launch = wp.launch
+wp.launch = my_launch

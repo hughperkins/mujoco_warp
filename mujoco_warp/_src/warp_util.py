@@ -91,11 +91,13 @@ def _merge(a: dict, b: dict) -> dict:
 def event_scope(fn, name: str = ""):
   """Wraps a function and records an event before and after the function invocation."""
   name = name or getattr(fn, "__name__")
+  print("event_scope name", name)
 
   @functools.wraps(fn)
   def wrapper(*args, **kwargs):
     global _STACK
     if _STACK is None:
+      # print("fn", fn)
       return fn(*args, **kwargs)
 
     for frame_info in inspect.stack():
