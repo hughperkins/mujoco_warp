@@ -96,3 +96,17 @@ from ._src.types import SolverType as SolverType
 from ._src.types import State as State
 from ._src.types import Statistic as Statistic
 from ._src.types import TrnType as TrnType
+
+import warp as wp
+print('wp.launch', wp.launch)
+orig_launch = wp.launch
+
+def launch_with_sync(*args, **kwargs):
+  # print("launch with sync")
+  # wp.synchronize()
+  res = orig_launch(*args, **kwargs)
+  wp.synchronize()
+
+wp.launch = launch_with_sync
+
+print("end of init")
